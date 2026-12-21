@@ -12,11 +12,11 @@ The first supported permission is Reminders, commonly used with [`rem`](https://
 
 ## Install
 
-Download the signed and notarized [0.1.0 macOS release](https://github.com/steipete/fluegel/releases/tag/v0.1.0). The universal archive contains `Fluegel.app` and the `fluegel` CLI for Apple Silicon and Intel Macs running macOS 14 or later.
+Download the signed and notarized [0.1.1 macOS release](https://github.com/steipete/fluegel/releases/tag/v0.1.1). The universal archive contains `Fluegel.app` and the `fluegel` CLI for Apple Silicon and Intel Macs running macOS 14 or later.
 
 ```bash
-curl -fLO https://github.com/steipete/fluegel/releases/download/v0.1.0/fluegel-macos.zip
-curl -fLO https://github.com/steipete/fluegel/releases/download/v0.1.0/checksums.txt
+curl -fLO https://github.com/steipete/fluegel/releases/download/v0.1.1/fluegel-macos.zip
+curl -fLO https://github.com/steipete/fluegel/releases/download/v0.1.1/checksums.txt
 shasum -a 256 -c checksums.txt
 ditto -x -k fluegel-macos.zip .
 mkdir -p ~/Applications ~/.local/bin
