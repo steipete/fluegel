@@ -34,11 +34,22 @@ final class BridgeClient {
             throw POSIXError(.init(rawValue: errno) ?? .EIO)
         }
         defer { close(descriptor) }
+        try UnixSocket.disableSIGPIPE(descriptor)
         try configureTimeout(descriptor)
-        try connect(descriptor, to: FluegelPaths.bridgeSocketFile().path)
+        do {
+            try UnixSocket.withAddress(FluegelPaths.bridgeSocketFile().path) {
+                Darwin.connect(descriptor, $0, $1)
+            }
+        } catch let error as POSIXError where error.code == .ENOENT || error.code == .ECONNREFUSED {
+            throw BridgeClientError.connectionFailed
+        }
 
         let requestData = try encoder.encode(request) + Data([0x0a])
-        try writeAll(requestData, to: descriptor)
+        do {
+            try UnixSocket.writeAll(requestData, to: descriptor)
+        } catch let error as POSIXError where error.code == .EAGAIN {
+            throw BridgeClientError.timeout
+        }
         let responseData = try readResponse(from: descriptor)
         guard !responseData.isEmpty else {
             throw BridgeClientError.emptyResponse
@@ -53,58 +64,9 @@ final class BridgeClient {
             microseconds = 0
         }
         var value = timeval(tv_sec: seconds, tv_usec: Int32(microseconds))
-        guard setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &value, socklen_t(MemoryLayout<timeval>.size)) == 0 else {
-            throw POSIXError(.init(rawValue: errno) ?? .EIO)
-        }
-        guard setsockopt(descriptor, SOL_SOCKET, SO_SNDTIMEO, &value, socklen_t(MemoryLayout<timeval>.size)) == 0 else {
-            throw POSIXError(.init(rawValue: errno) ?? .EIO)
-        }
-    }
-
-    private func connect(_ descriptor: Int32, to path: String) throws {
-        var address = sockaddr_un()
-        let pathBytes = Array(path.utf8) + [0]
-        guard pathBytes.count <= MemoryLayout.size(ofValue: address.sun_path) else {
-            throw POSIXError(.ENAMETOOLONG)
-        }
-        address.sun_family = sa_family_t(AF_UNIX)
-        let length = socklen_t(MemoryLayout.offset(of: \sockaddr_un.sun_path)! + pathBytes.count)
-        address.sun_len = UInt8(length)
-        withUnsafeMutablePointer(to: &address.sun_path) { pointer in
-            pointer.withMemoryRebound(to: CChar.self, capacity: pathBytes.count) { destination in
-                for (index, byte) in pathBytes.enumerated() {
-                    destination[index] = CChar(bitPattern: byte)
-                }
-            }
-        }
-        let result = withUnsafePointer(to: &address) { pointer in
-            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { socketAddress in
-                Darwin.connect(descriptor, socketAddress, length)
-            }
-        }
-        guard result == 0 else {
-            if errno == ENOENT || errno == ECONNREFUSED {
-                throw BridgeClientError.connectionFailed
-            }
-            throw POSIXError(.init(rawValue: errno) ?? .EIO)
-        }
-    }
-
-    private func writeAll(_ data: Data, to descriptor: Int32) throws {
-        try data.withUnsafeBytes { pointer in
-            guard let baseAddress = pointer.bindMemory(to: UInt8.self).baseAddress else {
-                return
-            }
-            var sent = 0
-            while sent < data.count {
-                let count = write(descriptor, baseAddress.advanced(by: sent), data.count - sent)
-                guard count > 0 else {
-                    if errno == EAGAIN || errno == EWOULDBLOCK {
-                        throw BridgeClientError.timeout
-                    }
-                    throw POSIXError(.init(rawValue: errno) ?? .EIO)
-                }
-                sent += count
+        for option in [SO_RCVTIMEO, SO_SNDTIMEO] {
+            guard setsockopt(descriptor, SOL_SOCKET, option, &value, socklen_t(MemoryLayout<timeval>.size)) == 0 else {
+                throw POSIXError(.init(rawValue: errno) ?? .EIO)
             }
         }
     }
@@ -118,6 +80,8 @@ final class BridgeClient {
                 response.append(buffer, count: count)
             } else if count == 0 {
                 return response
+            } else if errno == EINTR {
+                continue
             } else if errno == EAGAIN || errno == EWOULDBLOCK {
                 throw BridgeClientError.timeout
             } else {

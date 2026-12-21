@@ -36,6 +36,27 @@ public final class ConfigStore: @unchecked Sendable {
         try fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
 
+    package func upsert(_ command: CommandEntry) throws -> FluegelConfig {
+        try update { config in
+            var entry = command
+            entry.updatedAt = Date()
+            if let index = config.commands.firstIndex(where: { $0.executablePath == entry.executablePath }) {
+                entry.id = config.commands[index].id
+                entry.createdAt = config.commands[index].createdAt
+                config.commands[index] = entry
+            } else {
+                entry.createdAt = entry.updatedAt
+                config.commands.append(entry)
+            }
+        }
+    }
+
+    package func removeCommand(at path: String) throws -> FluegelConfig {
+        try update { config in
+            config.commands.removeAll { $0.executablePath == path }
+        }
+    }
+
     public func update(_ transform: (inout FluegelConfig) throws -> Void) throws -> FluegelConfig {
         var config = try load()
         try transform(&config)
@@ -80,22 +101,13 @@ public final class AuditLogStore: @unchecked Sendable {
     }
 
     public func entries(limit: Int = 100) throws -> [AuditEntry] {
-        guard limit > 0 else {
-            return []
-        }
-        guard fileManager.fileExists(atPath: url.path) else {
+        guard limit > 0, fileManager.fileExists(atPath: url.path) else {
             return []
         }
         let data = try Data(contentsOf: url)
-        guard let content = String(data: data, encoding: .utf8), !content.isEmpty else {
-            return []
-        }
-        let lines = content.split(separator: "\n", omittingEmptySubsequences: true)
-        return try lines.suffix(limit).map { line in
-            guard let data = String(line).data(using: .utf8) else {
-                throw CocoaError(.fileReadCorruptFile)
-            }
-            return try decoder.decode(AuditEntry.self, from: data)
+        guard let content = String(data: data, encoding: .utf8) else { return [] }
+        return try content.split(separator: "\n").suffix(limit).map {
+            try decoder.decode(AuditEntry.self, from: Data($0.utf8))
         }
     }
 }
@@ -127,9 +139,8 @@ public final class TokenStore: @unchecked Sendable {
 
 public extension JSONEncoder {
     static var fluegelDefault: JSONEncoder {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        encoder.dateEncodingStrategy = .iso8601
+        let encoder = fluegelJSONLines
+        encoder.outputFormatting.insert(.prettyPrinted)
         return encoder
     }
 

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep the menu bar app running when a bridge client disconnects, and return a normal CLI error if the app disconnects during a write. Thanks @SebTardif.
+- Reject missing or nonnumeric `audit list --limit` values with exit status 2.
 - Move CI and signed release verification to Xcode 27 runners, preserving macOS 14 and verifying Intel CLI execution under Rosetta; add non-publishing release dry runs.
 
 ## 0.1.0 - 2026-09-14

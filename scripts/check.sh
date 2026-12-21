@@ -17,3 +17,10 @@ dist/fluegel --help
 exit_code=0
 output=$(dist/fluegel run -- relative-path 2>&1) || exit_code=$?
 [[ "$exit_code" -eq 2 && "$output" == 'usage: fluegel run -- /full/path [args...]' ]]
+for limit in bad 0 -1 ''; do
+  exit_code=0
+  args=(audit list --limit)
+  if [[ -n "$limit" ]]; then args+=("$limit"); fi
+  output=$(dist/fluegel "${args[@]}" 2>&1) || exit_code=$?
+  [[ "$exit_code" -eq 2 && "$output" == 'limit must be positive' ]]
+done

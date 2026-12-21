@@ -1,10 +1,10 @@
-# Fluegel 🪽 — One trusted wing for local automation
+# Fluegel
 
 [![macOS 14+](https://img.shields.io/badge/platform-macOS%2014%2B-000000?logo=apple&style=flat-square)](Package.swift)
 [![Swift 6](https://img.shields.io/badge/Swift-6-F05138?logo=swift&style=flat-square)](Package.swift)
 [![License](https://img.shields.io/github/license/steipete/fluegel?style=flat-square)](LICENSE)
 
-Fluegel is a macOS menu bar app that runs explicitly approved CLI tools through a stable GUI process with the required privacy permissions. It is for local automation agents whose shell, SSH, launchd, or terminal process cannot reliably retain those macOS grants.
+Fluegel is a macOS menu bar app that runs explicitly approved commands with the app’s privacy grants. This lets local automation use the same grants from a shell, SSH session or launchd job.
 
 ![Fluegel permissions settings](docs/assets/fluegel-settings.png)
 

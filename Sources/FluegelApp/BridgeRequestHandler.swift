@@ -32,14 +32,12 @@ final class BridgeRequestHandler {
 
         do {
             switch request.action {
-            case .status:
-                return BridgeResponse(ok: true, message: "ok", config: try configStore.load())
-            case .listWhitelist:
+            case .status, .listWhitelist:
                 return BridgeResponse(ok: true, message: "ok", config: try configStore.load())
             case .addWhitelist:
-                return await addWhitelist(request)
+                return try await addWhitelist(request)
             case .removeWhitelist:
-                return await removeWhitelist(request)
+                return try await removeWhitelist(request)
             case .permissionStatus:
                 guard let permission = request.permission else {
                     return BridgeResponse(ok: false, message: "Missing permission")
@@ -70,35 +68,20 @@ final class BridgeRequestHandler {
         }
     }
 
-    private func addWhitelist(_ request: BridgeRequest) async -> BridgeResponse {
-        guard var command = request.command else {
+    private func addWhitelist(_ request: BridgeRequest) async throws -> BridgeResponse {
+        guard let command = request.command else {
             return BridgeResponse(ok: false, message: "Missing command")
         }
         guard await LocalAuthenticator.authenticate(reason: "Edit Fluegel command whitelist") else {
             return BridgeResponse(ok: false, message: "Authentication canceled")
         }
 
-        do {
-            let config = try configStore.update { config in
-                let now = Date()
-                command.updatedAt = now
-                if let index = config.commands.firstIndex(where: { $0.executablePath == command.executablePath }) {
-                    command.id = config.commands[index].id
-                    command.createdAt = config.commands[index].createdAt
-                    config.commands[index] = command
-                } else {
-                    command.createdAt = now
-                    config.commands.append(command)
-                }
-            }
-            onChange()
-            return BridgeResponse(ok: true, message: "Whitelisted \(command.executablePath)", config: config)
-        } catch {
-            return BridgeResponse(ok: false, message: error.localizedDescription)
-        }
+        let config = try configStore.upsert(command)
+        onChange()
+        return BridgeResponse(ok: true, message: "Whitelisted \(command.executablePath)", config: config)
     }
 
-    private func removeWhitelist(_ request: BridgeRequest) async -> BridgeResponse {
+    private func removeWhitelist(_ request: BridgeRequest) async throws -> BridgeResponse {
         guard let path = request.executablePath else {
             return BridgeResponse(ok: false, message: "Missing executable path")
         }
@@ -106,15 +89,9 @@ final class BridgeRequestHandler {
             return BridgeResponse(ok: false, message: "Authentication canceled")
         }
 
-        do {
-            let config = try configStore.update { config in
-                config.commands.removeAll { $0.executablePath == path }
-            }
-            onChange()
-            return BridgeResponse(ok: true, message: "Removed \(path)", config: config)
-        } catch {
-            return BridgeResponse(ok: false, message: error.localizedDescription)
-        }
+        let config = try configStore.removeCommand(at: path)
+        onChange()
+        return BridgeResponse(ok: true, message: "Removed \(path)", config: config)
     }
 
     private func runCommand(_ request: BridgeRequest) async throws -> BridgeResponse {
@@ -122,60 +99,38 @@ final class BridgeRequestHandler {
             return BridgeResponse(ok: false, message: "Missing run request")
         }
 
-        let requester = NSUserName()
         let config = try configStore.load()
+        func record(_ decision: AuditDecision, reason: String, permissions: Set<PermissionKind>, result: CommandResult? = nil) throws {
+            try auditStore.append(AuditEntry(
+                decision: decision,
+                executablePath: run.executablePath,
+                arguments: run.arguments,
+                cwd: run.cwd,
+                requester: NSUserName(),
+                permissions: permissions,
+                exitCode: result?.exitCode,
+                stdoutBytes: result?.stdout.utf8.count ?? 0,
+                stderrBytes: result?.stderr.utf8.count ?? 0,
+                reason: reason
+            ))
+            onChange()
+        }
 
         do {
             let entry = try whitelist.entry(for: run, in: config)
             for permission in entry.permissions where permissionManager.status(for: permission) != .authorized {
-                let audit = AuditEntry(
-                    decision: .denied,
-                    executablePath: run.executablePath,
-                    arguments: run.arguments,
-                    cwd: run.cwd,
-                    requester: requester,
-                    permissions: entry.permissions,
-                    exitCode: nil,
-                    stdoutBytes: 0,
-                    stderrBytes: 0,
-                    reason: "\(permission.displayName) permission is not authorized"
-                )
-                try auditStore.append(audit)
-                onChange()
-                return BridgeResponse(ok: false, message: audit.reason)
+                let reason = "\(permission.displayName) permission is not authorized"
+                try record(.denied, reason: reason, permissions: entry.permissions)
+                return BridgeResponse(ok: false, message: reason)
             }
 
             let result = try await Task.detached(priority: .userInitiated) {
                 try self.runner.run(run)
             }.value
-            try auditStore.append(AuditEntry(
-                decision: .allowed,
-                executablePath: run.executablePath,
-                arguments: run.arguments,
-                cwd: run.cwd,
-                requester: requester,
-                permissions: entry.permissions,
-                exitCode: result.exitCode,
-                stdoutBytes: result.stdout.utf8.count,
-                stderrBytes: result.stderr.utf8.count,
-                reason: "Executed"
-            ))
-            onChange()
+            try record(.allowed, reason: "Executed", permissions: entry.permissions, result: result)
             return BridgeResponse(ok: result.exitCode == 0, message: "exit \(result.exitCode)", result: result)
         } catch {
-            try auditStore.append(AuditEntry(
-                decision: .denied,
-                executablePath: run.executablePath,
-                arguments: run.arguments,
-                cwd: run.cwd,
-                requester: requester,
-                permissions: [],
-                exitCode: nil,
-                stdoutBytes: 0,
-                stderrBytes: 0,
-                reason: error.localizedDescription
-            ))
-            onChange()
+            try record(.denied, reason: error.localizedDescription, permissions: [])
             return BridgeResponse(ok: false, message: error.localizedDescription)
         }
     }

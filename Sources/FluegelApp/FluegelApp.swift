@@ -1,4 +1,3 @@
-import FluegelCore
 import SwiftUI
 
 @main

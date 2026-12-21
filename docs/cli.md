@@ -26,7 +26,7 @@ fluegel audit list [--limit n]
 fluegel status
 ```
 
-The command prints `ok` followed by the number of whitelist entries when the bridge is reachable and the local token is accepted.
+The command prints `ok` followed by the number of whitelist entries when the bridge is reachable and the local token is accepted. If a client disconnects while the app is replying, the bridge continues to serve subsequent requests. A broken connection during a CLI write exits with status 1.
 
 ## Run
 
@@ -66,7 +66,7 @@ fluegel audit list
 fluegel audit list --limit 10
 ```
 
-The command prints recent decisions newest first. Each line includes the timestamp, decision, executable path, and reason. The limit must be a positive integer and defaults to 20.
+The command prints recent decisions newest first. Each line includes the timestamp, decision, executable path, and reason. Omitting `--limit` returns up to 20 entries. If you supply the flag, give it a positive integer. Missing, nonnumeric and nonpositive values exit with status 2 before connecting.
 
 ## Exit behavior
 
