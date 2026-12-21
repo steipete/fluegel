@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.1.1 - 2026-12-21
+
+**Highlights:** The menu bar app stays running when a bridge client disconnects, and the CLI catches invalid audit limits before connecting.
 
 - Keep the menu bar app running when a bridge client disconnects, and return a normal CLI error if the app disconnects during a write. Thanks @SebTardif.
 - Reject missing or nonnumeric `audit list --limit` values with exit status 2.
