@@ -1,5 +1,7 @@
 # Changelog
 
+## Unreleased
+
 ## 0.1.1 - 2026-12-21
 
 **Highlights:** The menu bar app stays running when a bridge client disconnects, and the CLI catches invalid audit limits before connecting.
