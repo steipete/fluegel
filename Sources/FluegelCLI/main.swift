@@ -136,10 +136,13 @@ struct CLI {
             fputs("usage: fluegel audit list [--limit n]\n", stderr)
             return 2
         }
-        let limit = value(after: "--limit", in: args).flatMap(Int.init) ?? 20
-        guard limit > 0 else {
-            fputs("limit must be positive\n", stderr)
-            return 2
+        var limit = 20
+        if args.contains("--limit") {
+            guard let requested = value(after: "--limit", in: args).flatMap(Int.init), requested > 0 else {
+                fputs("limit must be positive\n", stderr)
+                return 2
+            }
+            limit = requested
         }
         let response = try send(.init(token: token(), action: .auditList, auditLimit: limit))
         for entry in response.auditEntries ?? [] {

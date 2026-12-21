@@ -8,18 +8,16 @@ final class AppModel: ObservableObject {
     @Published private(set) var statusMessage = "Starting"
 
     let permissionManager = PermissionManager()
-    let configStore: ConfigStore
-    let auditStore: AuditLogStore
-    let tokenStore: TokenStore
+    private let configStore: ConfigStore
+    private let auditStore: AuditLogStore
     private var bridgeServer: BridgeServer?
 
     init() {
         do {
             configStore = try ConfigStore()
             auditStore = try AuditLogStore()
-            tokenStore = try TokenStore()
             reload()
-            startBridge()
+            startBridge(tokenStore: try TokenStore())
         } catch {
             fatalError("Failed to initialize Fluegel: \(error)")
         }
@@ -36,7 +34,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func startBridge() {
+    private func startBridge(tokenStore: TokenStore) {
         do {
             let token = try tokenStore.token()
             let handler = BridgeRequestHandler(
@@ -65,46 +63,25 @@ final class AppModel: ObservableObject {
     }
 
     func addCommand(name: String, path: String, permissions: Set<PermissionKind>) {
-        Task {
-            guard await LocalAuthenticator.authenticate(reason: "Edit Fluegel command whitelist") else {
-                statusMessage = "Authentication canceled"
-                return
-            }
-            do {
-                _ = try configStore.update { config in
-                    let now = Date()
-                    if let index = config.commands.firstIndex(where: { $0.executablePath == path }) {
-                        config.commands[index].name = name
-                        config.commands[index].permissions = permissions
-                        config.commands[index].enabled = true
-                        config.commands[index].updatedAt = now
-                    } else {
-                        config.commands.append(CommandEntry(
-                            name: name,
-                            executablePath: path,
-                            permissions: permissions,
-                            createdAt: now,
-                            updatedAt: now
-                        ))
-                    }
-                }
-                reload()
-            } catch {
-                statusMessage = error.localizedDescription
-            }
+        editWhitelist(reason: "Edit Fluegel command whitelist") { store in
+            try store.upsert(CommandEntry(name: name, executablePath: path, permissions: permissions))
         }
     }
 
     func removeCommand(path: String) {
+        editWhitelist(reason: "Remove a Fluegel command whitelist entry") { store in
+            try store.removeCommand(at: path)
+        }
+    }
+
+    private func editWhitelist(reason: String, update: @escaping (ConfigStore) throws -> FluegelConfig) {
         Task {
-            guard await LocalAuthenticator.authenticate(reason: "Remove a Fluegel command whitelist entry") else {
+            guard await LocalAuthenticator.authenticate(reason: reason) else {
                 statusMessage = "Authentication canceled"
                 return
             }
             do {
-                _ = try configStore.update { config in
-                    config.commands.removeAll { $0.executablePath == path }
-                }
+                _ = try update(configStore)
                 reload()
             } catch {
                 statusMessage = error.localizedDescription

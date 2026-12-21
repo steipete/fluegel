@@ -18,9 +18,8 @@ final class PermissionManager: ObservableObject {
     func status(for permission: PermissionKind) -> PermissionStatus {
         switch permission {
         case .reminders:
-            let status = Self.remindersStatus()
-            remindersStatus = status
-            return status
+            refresh()
+            return remindersStatus
         }
     }
 
@@ -40,7 +39,7 @@ final class PermissionManager: ObservableObject {
 
     static func remindersStatus() -> PermissionStatus {
         switch EKEventStore.authorizationStatus(for: .reminder) {
-        case .authorized:
+        case .authorized, .fullAccess:
             .authorized
         case .denied:
             .denied
@@ -48,8 +47,6 @@ final class PermissionManager: ObservableObject {
             .restricted
         case .notDetermined:
             .notDetermined
-        case .fullAccess:
-            .authorized
         case .writeOnly:
             .writeOnly
         @unknown default:

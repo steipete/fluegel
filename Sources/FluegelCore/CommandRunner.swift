@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import os
 
 public enum CommandRunnerError: LocalizedError {
     case timedOut
@@ -62,30 +63,23 @@ public struct CommandRunner: Sendable {
             throw POSIXError(.init(rawValue: spawnResult) ?? .EIO)
         }
 
-        let stdoutBuffer = LockedDataBuffer()
-        let stderrBuffer = LockedDataBuffer()
-        let stdout = FileHandle(fileDescriptor: stdoutDescriptors[0], closeOnDealloc: true)
-        let stderr = FileHandle(fileDescriptor: stderrDescriptors[0], closeOnDealloc: true)
-        stdout.readabilityHandler = { handle in
-            let data = handle.availableData
-            if !data.isEmpty {
-                stdoutBuffer.append(data)
-            }
-        }
-        stderr.readabilityHandler = { handle in
-            let data = handle.availableData
-            if !data.isEmpty {
-                stderrBuffer.append(data)
-            }
-        }
+        let stdoutBuffer = OSAllocatedUnfairLock(initialState: Data())
+        let stderrBuffer = OSAllocatedUnfairLock(initialState: Data())
+        let stdout = captureOutput(stdoutDescriptors[0], into: stdoutBuffer)
+        let stderr = captureOutput(stderrDescriptors[0], into: stderrBuffer)
 
         let finished = DispatchSemaphore(value: 0)
-        let waitState = ProcessWaitState()
+        let waitStatus = OSAllocatedUnfairLock<Int32?>(initialState: nil)
         let spawnedPID = pid
         DispatchQueue.global(qos: .userInitiated).async {
             var status: Int32 = 0
-            waitpid(spawnedPID, &status, 0)
-            waitState.setStatus(status)
+            var waited: pid_t
+            repeat {
+                waited = waitpid(spawnedPID, &status, 0)
+            } while waited < 0 && errno == EINTR
+            if waited == spawnedPID {
+                waitStatus.withLock { [status] in $0 = status }
+            }
             finished.signal()
         }
 
@@ -104,16 +98,28 @@ public struct CommandRunner: Sendable {
 
         stdout.readabilityHandler = nil
         stderr.readabilityHandler = nil
-        stdoutBuffer.append(drainAvailable(stdout.fileDescriptor))
-        stderrBuffer.append(drainAvailable(stderr.fileDescriptor))
-        let stdoutData = stdoutBuffer.data()
-        let stderrData = stderrBuffer.data()
+        let stdoutData = stdoutBuffer.withLock { data in
+            data.append(drainAvailable(stdout.fileDescriptor))
+            return data
+        }
+        let stderrData = stderrBuffer.withLock { data in
+            data.append(drainAvailable(stderr.fileDescriptor))
+            return data
+        }
         return CommandResult(
-            exitCode: exitCode(from: waitState.status()),
+            exitCode: exitCode(from: waitStatus.withLock { $0 }),
             stdout: String(data: stdoutData, encoding: .utf8) ?? "",
             stderr: String(data: stderrData, encoding: .utf8) ?? ""
         )
     }
+}
+
+private func captureOutput(_ descriptor: Int32, into buffer: OSAllocatedUnfairLock<Data>) -> FileHandle {
+    let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+    file.readabilityHandler = { handle in
+        buffer.withLock { $0.append(handle.availableData) }
+    }
+    return file
 }
 
 private func drainAvailable(_ fileDescriptor: Int32) -> Data {
@@ -149,53 +155,13 @@ private func exitCode(from status: Int32?) -> Int32 {
     return status
 }
 
-private func withCStringArray<R>(
+private func withCStringArray(
     _ strings: [String],
-    _ body: (UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>) throws -> R
-) rethrows -> R {
-    let cStrings = strings.map { strdup($0)! }
-    defer {
-        for string in cStrings {
-            free(string)
-        }
-    }
-    var pointers = cStrings.map { Optional($0) }
+    _ body: (UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>) -> Int32
+) -> Int32 {
+    var pointers = strings.map { strdup($0) }
+    defer { pointers.forEach { free($0) } }
+    guard !pointers.contains(nil) else { return ENOMEM }
     pointers.append(nil)
-    return try pointers.withUnsafeMutableBufferPointer { buffer in
-        try body(buffer.baseAddress!)
-    }
-}
-
-private final class ProcessWaitState: @unchecked Sendable {
-    private let lock = NSLock()
-    private var waitStatus: Int32?
-
-    func setStatus(_ status: Int32) {
-        lock.lock()
-        waitStatus = status
-        lock.unlock()
-    }
-
-    func status() -> Int32? {
-        lock.lock()
-        defer { lock.unlock() }
-        return waitStatus
-    }
-}
-
-private final class LockedDataBuffer: @unchecked Sendable {
-    private let lock = NSLock()
-    private var storage = Data()
-
-    func append(_ data: Data) {
-        lock.lock()
-        storage.append(data)
-        lock.unlock()
-    }
-
-    func data() -> Data {
-        lock.lock()
-        defer { lock.unlock() }
-        return storage
-    }
+    return body(&pointers)
 }
