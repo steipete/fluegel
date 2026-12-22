@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.1.2 - 2026-12-22
+
+**Highlights:** Asking for help with `--help` or `-h` no longer risks changing the whitelist or requesting Reminders access.
 
 - Show subcommand help without contacting the app and reject incomplete, conflicting, or unknown CLI options before reading or changing anything.
 
