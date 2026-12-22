@@ -13,7 +13,7 @@ for binary in dist/fluegel dist/Fluegel.app/Contents/MacOS/Fluegel; do
     otool -arch "$arch" -l "$binary" | awk '/LC_BUILD_VERSION/ { build=1 } build && /minos/ { if ($2 != "14.0") exit 1; found=1; exit } END { if (!found) exit 1 }'
   done
 done
-dist/fluegel --help
+scripts/check-cli.sh
 exit_code=0
 output=$(dist/fluegel run -- relative-path 2>&1) || exit_code=$?
 [[ "$exit_code" -eq 2 && "$output" == 'usage: fluegel run -- /full/path [args...]' ]]

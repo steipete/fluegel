@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Show subcommand help without contacting the app and reject incomplete, conflicting, or unknown CLI options before reading or changing anything.
+
 ## 0.1.1 - 2026-12-21
 
 **Highlights:** The menu bar app stays running when a bridge client disconnects, and the CLI catches invalid audit limits before connecting.

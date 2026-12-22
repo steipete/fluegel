@@ -16,7 +16,9 @@ fluegel permissions request reminders
 fluegel audit list [--limit n]
 ```
 
-`fluegel help`, `fluegel --help`, and `fluegel -h` print this command list.
+`fluegel help`, `fluegel --help`, and `fluegel -h` print this command list. Every subcommand accepts `--help` or `-h` and exits successfully without contacting the app. In `run`, help flags after the executable go to the child.
+
+Supply a nonblank value for every option. Use `--path`, `--name`, and `--limit` at most once per command. Omit `--name` to use the executable's filename. Each `--permission` must name a supported permission. Unexpected arguments and invalid values exit with status 2 before connecting.
 
 `fluegel --version` prints the release version without connecting to the app.
 
