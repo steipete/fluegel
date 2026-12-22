@@ -10,20 +10,32 @@ struct CLI {
             return 2
         }
 
+        let args = Array(arguments.dropFirst())
+        // After the executable, even --help belongs to the child.
+        let options = command == "run" ? args.prefix(1) : args[...]
+        if options.contains("--help") || options.contains("-h") {
+            printHelp()
+            return 0
+        }
+
         switch command {
         case "--version":
             print(FluegelVersion.current)
             return 0
         case "status":
+            guard args.isEmpty else {
+                fputs("usage: fluegel status\n", stderr)
+                return 2
+            }
             return try status()
         case "run":
-            return try runCommand(Array(arguments.dropFirst()))
+            return try runCommand(args)
         case "allow":
-            return try allow(Array(arguments.dropFirst()))
+            return try allow(args)
         case "permissions":
-            return try permissions(Array(arguments.dropFirst()))
+            return try permissions(args)
         case "audit":
-            return try audit(Array(arguments.dropFirst()))
+            return try audit(args)
         case "help", "--help", "-h":
             printHelp()
             return 0
@@ -72,6 +84,10 @@ struct CLI {
 
         switch subcommand {
         case "list":
+            guard args.count == 1 else {
+                fputs("usage: fluegel allow list\n", stderr)
+                return 2
+            }
             let response = try send(.init(token: token(), action: .listWhitelist))
             for command in response.config?.commands ?? [] {
                 print("\(command.enabled ? "enabled" : "disabled") \(command.executablePath) \(command.permissions.map(\.rawValue).sorted().joined(separator: ","))")
@@ -80,11 +96,11 @@ struct CLI {
         case "add":
             return try addAllow(Array(args.dropFirst()))
         case "remove":
-            guard let path = value(after: "--path", in: Array(args.dropFirst())), path.hasPrefix("/") else {
+            guard args.count == 3, args[1] == "--path", args[2].hasPrefix("/") else {
                 fputs("usage: fluegel allow remove --path /full/path\n", stderr)
                 return 2
             }
-            let response = try send(.init(token: token(), action: .removeWhitelist, executablePath: path))
+            let response = try send(.init(token: token(), action: .removeWhitelist, executablePath: args[2]))
             print(response.message)
             return response.ok ? 0 : 1
         default:
@@ -94,25 +110,49 @@ struct CLI {
     }
 
     private func addAllow(_ args: [String]) throws -> Int32 {
-        guard let path = value(after: "--path", in: args), path.hasPrefix("/") else {
-            fputs("usage: fluegel allow add --path /full/path --permission reminders [--name name]\n", stderr)
+        var path: String?
+        var name: String?
+        var permissions = Set<PermissionKind>()
+        var options = args.makeIterator()
+        let usage = "usage: fluegel allow add --path /full/path --permission reminders [--name name]\n"
+        while let flag = options.next() {
+            guard let value = options.next(), !value.hasPrefix("--"),
+                  !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                fputs("missing value for \(flag)\n", stderr)
+                return 2
+            }
+            switch flag {
+            case "--path" where path == nil:
+                path = value
+            case "--name" where name == nil:
+                name = value
+            case "--permission":
+                guard let permission = PermissionKind(rawValue: value) else {
+                    fputs("expected --permission reminders\n", stderr)
+                    return 2
+                }
+                permissions.insert(permission)
+            default:
+                fputs(usage, stderr)
+                return 2
+            }
+        }
+        guard let path, path.hasPrefix("/"), !permissions.isEmpty else {
+            fputs(usage, stderr)
             return 2
         }
-        let name = value(after: "--name", in: args) ?? URL(fileURLWithPath: path).lastPathComponent
-        let permissionNames = values(after: "--permission", in: args)
-        let permissions = Set(permissionNames.compactMap(PermissionKind.init(rawValue:)))
-        guard !permissions.isEmpty else {
-            fputs("at least one valid --permission is required; currently: reminders\n", stderr)
-            return 2
-        }
-        let command = CommandEntry(name: name, executablePath: path, permissions: permissions)
+        let command = CommandEntry(
+            name: name ?? URL(fileURLWithPath: path).lastPathComponent,
+            executablePath: path,
+            permissions: permissions
+        )
         let response = try send(.init(token: token(), action: .addWhitelist, command: command))
         print(response.message)
         return response.ok ? 0 : 1
     }
 
     private func permissions(_ args: [String]) throws -> Int32 {
-        guard args.count >= 2, let permission = PermissionKind(rawValue: args[1]) else {
+        guard args.count == 2, let permission = PermissionKind(rawValue: args[1]) else {
             fputs("usage: fluegel permissions status|request reminders\n", stderr)
             return 2
         }
@@ -137,8 +177,12 @@ struct CLI {
             return 2
         }
         var limit = 20
-        if args.contains("--limit") {
-            guard let requested = value(after: "--limit", in: args).flatMap(Int.init), requested > 0 else {
+        if args.count > 1 {
+            guard args[1] == "--limit", args.count <= 3 else {
+                fputs("usage: fluegel audit list [--limit n]\n", stderr)
+                return 2
+            }
+            guard args.count == 3, let requested = Int(args[2]), requested > 0 else {
                 fputs("limit must be positive\n", stderr)
                 return 2
             }
@@ -165,19 +209,6 @@ struct CLI {
 
     private func token() throws -> String {
         try TokenStore().token()
-    }
-
-    private func value(after flag: String, in args: [String]) -> String? {
-        guard let index = args.firstIndex(of: flag), args.indices.contains(index + 1) else {
-            return nil
-        }
-        return args[index + 1]
-    }
-
-    private func values(after flag: String, in args: [String]) -> [String] {
-        args.indices.compactMap { index in
-            args[index] == flag && args.indices.contains(index + 1) ? args[index + 1] : nil
-        }
     }
 
     private func printHelp() {
